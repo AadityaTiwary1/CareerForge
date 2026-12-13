@@ -55,7 +55,8 @@ async def private(request: Request, call_next):
         client_ok = bool(EXTRA_HOSTS) or (request.client and allowed(request.client.host))
         ok = (client_ok and allowed(urlsplit("//" + host).hostname)
               and (not origin or origin == f"{scheme}://{host}")
-              and request.headers.get("sec-fetch-site") not in ("cross-site", "same-site")
+              and (request.url.path == "/" and request.method in ("GET", "HEAD")
+                   or request.headers.get("sec-fetch-site") not in ("cross-site", "same-site"))
               and (request.method in ("GET", "HEAD") or request.headers.get("x-careerforge") == "1"))
     except ValueError:
         ok = False
