@@ -120,7 +120,8 @@ def compiler():
     for candidate in [os.getenv("CF_COMPILER"), shutil.which("tectonic"), os.getenv("CODEX_TECTONIC_PATH"),
                       shutil.which("pdflatex")]:
         if candidate and Path(candidate).is_file():
-            return str(Path(candidate).resolve())
+            p = Path(candidate)
+            return str(p.parent.resolve() / p.name)
     return None
 
 
