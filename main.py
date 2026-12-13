@@ -32,10 +32,11 @@ DOC = Literal["resume", "letter"]
 TYPES = ["Project", "Skill", "Achievement", "Certification", "Publication"]
 NETWORKS = [ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "::1/128", "10.0.0.0/8", "192.168.0.0/16", "172.16.0.0/12", "fc00::/7", "100.64.0.0/10")]
+EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip()}
 
 
 def allowed(host):
-    if host == "localhost":
+    if host == "localhost" or (host and host.lower() in EXTRA_HOSTS):
         return True
     try:
         ip = ipaddress.ip_address(host)
@@ -49,9 +50,11 @@ def allowed(host):
 async def private(request: Request, call_next):
     origin = request.headers.get("origin")
     host = request.headers.get("host", "")
+    scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip() if EXTRA_HOSTS else request.url.scheme
     try:
-        ok = (request.client and allowed(request.client.host) and allowed(urlsplit("//" + host).hostname)
-              and (not origin or origin == f"{request.url.scheme}://{host}")
+        client_ok = bool(EXTRA_HOSTS) or (request.client and allowed(request.client.host))
+        ok = (client_ok and allowed(urlsplit("//" + host).hostname)
+              and (not origin or origin == f"{scheme}://{host}")
               and request.headers.get("sec-fetch-site") not in ("cross-site", "same-site")
               and (request.method in ("GET", "HEAD") or request.headers.get("x-careerforge") == "1"))
     except ValueError:
