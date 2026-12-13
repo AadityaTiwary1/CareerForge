@@ -51,6 +51,17 @@ EQUIVALENTS = {
     "monitoring": r"\b(?:observability|Prometheus|Grafana|Datadog|logging|alerting|metrics)\b",
     "cloud": r"\b(?:AWS|GCP|Azure|Google Cloud|S3|EC2|Lambda|Cloud Run)\b",
     "Agile": r"\b(?:Scrum|sprints?|Kanban|standups?)\b",
+    "UI": r"\b(?:user interface|front[- ]?end|React|Vue|Angular|HTML|CSS|Tailwind|Figma)\b",
+    "UX": r"\b(?:user experience|usability|accessibility|Figma|wirefram|prototyp)\b",
+    "bachelor": r"\b(?:b\.?s\.?|b\.?sc\.?|b\.?tech\.?|b\.?e\.?|bachelor'?s?|undergraduate)\b",
+    "master": r"\b(?:m\.?s\.?|m\.?sc\.?|m\.?tech\.?|m\.?e\.?|master'?s?)\b",
+    "caching": r"\b(?:cache|cached|Redis|Memcached|CDN)\b",
+    "reliability": r"\b(?:reliable|uptime|availability|error handling|fault[- ]toleran|monitoring|automated test)\b",
+    "fault tolerance": r"\b(?:fault[- ]tolerant|failover|retry|retries|circuit breaker|resilien)\b",
+    "code reviews": r"\b(?:code review|PR review|pull request|peer review)\b",
+    "model serving": r"(?:deploy|serv|host|inferen|FastAPI|Flask|API).{0,60}(?:model|ML|AI|LLM)|(?:model|ML|AI|LLM).{0,60}(?:deploy|serv|API|endpoint)",
+    "LLM inference": r"(?:LLM|large language model|GPT|Claude|Gemini|Llama|vLLM).{0,60}(?:inferen|latency|token|prompt|generat|serv)",
+    "leadership": r"\b(?:led|lead|mentored|founded|president|captain|coordinator|organized|spearheaded)\b",
 }
 
 
@@ -123,21 +134,21 @@ EDITS = """ Write a substantive, job-specific revision of this existing resume.
 Read the whole job description for required and preferred skills, tools, methods, responsibilities and domain phrases.
 Systematically audit EVERY editable line (summary, all employment/experience bullets, all project bullets, skills categories,
 coursework, research and achievements) so all relevant supported JD keywords are woven into every natural place they strengthen the resume.
-First, incorporate every keyword in priority_additions wherever the master or verified_facts support it.
+Treat priority_additions as a mandatory checklist: for EVERY keyword in priority_additions, place it naturally into at least one relevant editable line (Summary, Experience/Project bullets, AND the appropriate Skills line) so none of those supported keywords remain missing.
 Second, scan missing_jd_keywords, terms and the full job text for additional relevant tools, methods and domain phrases
 genuinely demonstrated by the applicant's concrete work, even if phrased differently in the master, and use the employer's exact spelling and common acronyms.
 Treat supported_keywords as a starting point, never an allowlist.
 Show how the work demonstrates the skill instead of appending bare keyword lists in bullets.
 In the summary, front-load an accurate specialty, target JD competencies demonstrated in the master, a relevant project and a result.
 In experience and project bullets, lead with strong action, what was built, the technical method/JD terminology, and the verified outcome or user benefit.
-In skills categories, put the most relevant verified JD skills first AND add any supported JD skills/tools demonstrated in master projects, experience or verified_facts that are missing from Skills. Preserve category labels and qualifications.
+In skills categories, put the most relevant verified JD skills first AND add every supported JD skill/concept from priority_additions or master projects/experience/verified_facts that fits that category. Preserve category labels and qualifications.
 In coursework, research and achievements, surface relevant JD concepts and methods genuinely present in those items using JD phrasing.
 Preserve strong metrics, scope and attribution. Never turn coursework into employment or claim seniority, scale,
 tools, ownership, production experience or leadership from the vacancy. Keep technologies with the correct project.
 Return "edits" as a JSON object mapping editable line IDs to improved wording, e.g. {"edits":{"12":"Built **SQL** reports."}}.
 Only replace the text inside the selected fields. No LaTeX, markup except **bold**, commands, headings, or bullet prefixes.
 Use **bold** for key technical terms where already emphasized. Keep numbers tied to their original project.
-Allow a little more detail where needed, balance it with cuts elsewhere. Skip cosmetic edits.
+Keep edits concise and natural without cutting existing metrics or key facts. Skip cosmetic edits.
 For full optimization review every available line. There is no edit count target. Return all substantive improvements.
 For a narrow editing_request follow its scope instead. Use editable line IDs only. Draft is never evidence.
 Use message to explain the strongest specific improvements and which gaps remain unclaimed."""
