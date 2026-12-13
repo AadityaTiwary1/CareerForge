@@ -1,0 +1,9 @@
+**
+!requirements.txt
+!main.py
+!auth.py
+!documents.py
+!writing.py
+!storage.py
+!static/
+!static/**
