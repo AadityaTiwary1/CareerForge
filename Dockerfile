@@ -7,7 +7,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && useradd --create-home --uid 10001 forge && mkdir /data && chown forge:forge /data
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py auth.py documents.py storage.py writing.py ./
+COPY main.py auth.py documents.py storage.py writing.py projects.py ./
 COPY static/ ./static/
 USER forge
 RUN python documents.py

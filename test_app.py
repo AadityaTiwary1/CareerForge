@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory() as bootstrap, patch.dict(
     import main as app
     import documents
     import writing
+    import projects
     from storage import Store, account
 
 MASTER = documents.resume_tex("Rae Patel\nrae@example.net\nExperience\n"
@@ -264,6 +265,77 @@ class Workflow(unittest.TestCase):
         self.assertIn("2", fields)
         tex, edits = writing.apply_edits(src,fields,{"3":"Languages: Java, Python, SQL, JavaScript, Dart"})
         self.assertEqual(tex.count("Languages:"),1)
+
+    def test_project_review_and_removal(self):
+        src = documents.resume_tex("Alex Example\nProjects\nInventory Service\n"
+                                   "- Built a Python service using SQL.\nSales Dashboard\n"
+                                   "- Built a Tableau dashboard for sales.\nSkills\nPython, SQL, Excel")
+        master = self.upload(data=src.encode())
+        job = self.job(master)
+        path = f"/api/items/{job['id']}"
+        url = path + "/resume/assist?rev=1"
+        one,two = projects.blocks(src)
+        reviews = {str(two["id"]):{"remove":True,"reason":"Limited fit."}, "999":{"remove":True}}
+        with patch.object(writing,"KEY","test"), patch.object(writing,"completion",return_value={"reviews":reviews}):
+            items = self.c.post(url,json={"action":"projects"}).raise_for_status().json()["projects"]
+        self.assertEqual([x["remove"] for x in items],[False,True])
+        for ids in [[], [999], [one["id"],two["id"]]]:
+            self.assertEqual(self.c.post(url,json={"action":"prune","project_ids":ids}).status_code,422)
+        suggestion = self.c.post(url,json={"action":"prune","project_ids":[two["id"]]}).raise_for_status().json()
+        self.assertIn("Tableau",suggestion["analysis"]["after"]["missing"])
+        self.assertEqual(self.db.get(job["id"])["data"]["resume"],src)
+        saved = self.c.post(path+"/accept/"+suggestion["token"]).raise_for_status().json()
+        self.assertNotIn("Sales Dashboard",saved["data"]["resume"])
+        self.assertIn("Inventory Service",saved["data"]["resume"])
+        self.assertIn("Excel",saved["data"]["resume"])
+        self.assertEqual(self.db.get(master["id"])["data"]["resume"],src)
+        self.assertEqual(self.db.history(job["id"],"resume")[0]["source"],src)
+
+    def test_custom_project_boundaries(self):
+        heading = r"""\resumeProjectHeading
+{\textbf{NAME} $|$ \emph{Tech}
+\resumeLink{https://example.org/NAME}{Code}}{2026}
+\resumeItemListStart
+\resumeItem{Built a NAME application.}
+\resumeItemListEnd
+"""
+        start = "\\section{Projects}\r\n\\resumeSubHeadingListStart\r\n"
+        end = "\\resumeSubHeadingListEnd\n\\section{Skills}\nPython\n\\end{document}\n"
+        first,second = (heading.replace("NAME",n) for n in ("Inventory","Analytics"))
+        src = start + first + second + end
+        result,changes = projects.remove(src,[3])
+        self.assertEqual(result,start+second+end)
+        self.assertEqual(projects.retained_master(src,result),result)
+        self.assertEqual(changes[0]["before"],first)
+        broken = src.replace(r"\resumeItemListEnd","",1)
+        self.assertEqual([p["title"] for p in projects.blocks(broken)],["Analytics"])
+
+    def test_in_place_keyword_retry(self):
+        src = documents.resume_tex("Alex Example\nSummary\nFull-stack engineer building web apps.\nProjects\n"
+                                   "Inventory Service\n- Created a service with JWT authentication.\n"
+                                   "- Wrote pytest tests for stock changes.\n"
+                                   "Sales Dashboard\n- Built a Tableau dashboard for sales.")
+        old = writing.LEGACY_GOAL + "Explore Go and testing." + "\\par\n"
+        draft = src.replace(documents.END,old+documents.END)
+        data = dict(base=src,resume=draft,jd="Go, software development, security, testing, Tableau")
+        keys = {v[1]:k for k,v in writing.slots(src).items()}
+        summary,auth,tests = [next(k for t,k in keys.items() if word in t) for word in ("Full-stack","JWT","pytest")]
+        first = {"edits":{summary:"Full-stack engineer focused on software development.",
+                          auth:"Used Tableau for security with JWT authentication."},
+                 "objectives":["Explore Go."]}
+        retry = {"edits":{auth:"Improved service security with JWT authentication.",
+                          tests:"Automated testing of stock changes using pytest."}}
+        with patch.object(writing,"KEY","test"), patch.object(writing,"completion",side_effect=[first,retry]) as calls:
+            result=writing.suggest(data,"optimize","resume","",[])
+        payload = json.loads(calls.call_args_list[1].args[1])
+        self.assertIn(auth,payload["line_context"]["Projects / Inventory Service"])
+        self.assertEqual(payload["editable_draft"][summary],first["edits"][summary])
+        self.assertIn("security",payload["missing_jd_keywords"])
+        self.assertEqual(result["analysis"]["after"]["missing"],["Go"])
+        self.assertNotIn("Career objectives",result["tex"])
+        self.assertEqual(result["tex"].count("Tableau"),1)
+        self.assertIn("Automated testing",result["tex"])
+        self.assertEqual(result["tex"].count(r"\section"),src.count(r"\section"))
 
     def test_letter_expansion(self):
         row = {"base":MASTER,"resume":MASTER,"company":"Orchard","role":"Data Analyst","jd":JD}

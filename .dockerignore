@@ -4,6 +4,7 @@
 !auth.py
 !documents.py
 !writing.py
+!projects.py
 !storage.py
 !static/
 !static/**

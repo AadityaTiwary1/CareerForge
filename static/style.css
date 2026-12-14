@@ -302,4 +302,8 @@ main.auth{min-height:100dvh;display:grid;place-items:center;padding:30px 20px;ba
 .authswitch button.plain{color:var(--accent)}
 #authStatus:not(:empty){font-size:13px;margin-top:14px}
 .authbox button:disabled{opacity:.65;cursor:progress}
+.project-choice{display:flex;gap:12px;align-items:flex-start;border-top:1px solid var(--line);padding:14px 0;cursor:pointer}
+.project-choice input[type=checkbox]{width:17px;height:17px;flex:none;margin:2px 0;accent-color:var(--accent)}
+.project-choice span span:not(.tag),.project-choice small{display:block;margin-top:5px;font-weight:400;overflow-wrap:anywhere}
+@media(max-width:700px){.doctools [data-act=projects]{grid-column:1/-1}}
 @media(max-width:500px){main.auth{background:var(--bg)}.authbox{padding:14px 6px;box-shadow:none;border:0}.authart{height:105px}}

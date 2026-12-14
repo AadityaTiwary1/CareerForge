@@ -9,6 +9,7 @@ from collections import Counter
 from functools import lru_cache
 
 import httpx
+import projects
 from fastapi import HTTPException
 
 from documents import HEADER, END, escape, plain
@@ -39,7 +40,11 @@ EQUIVALENTS = {
     "generative AI": r"\b(?:gen(?:erative)? AI|LLM|LLMs|GPT|Claude|Gemini|LangChain|RAG|diffusion)\b",
     "data analysis": r"\b(?:analytics|Pandas|NumPy|dashboards?|reporting|Tableau|Power BI|SQL queries)\b",
     "analytics": r"\b(?:data analysis|dashboards?|reporting|Tableau|Power BI|metrics)\b",
-    "performance optimization": r"\b(?:optimi[sz](?:ed|ing)|latency|throughput|caching|profiling|faster|speedup)\b",
+    "performance optimization": r"\b(?:optimi[sz](?:ed|ing)|latency|throughput|caching|profiling|faster|speedup|cache.{0,45}reduc\w+ (?:database calls|requests))\b",
+    "debugging": r"\b(?:debugged|(?:fixed|resolved|diagnosed|traced) (?:\w+ ){0,3}(?:bugs?|errors?|defects?)|tracing errors)\b",
+    "troubleshooting": r"\b(?:troubleshot|diagnos(?:ed|ing) .{0,40}(?:bugs?|errors?|faults?|issues?)|root cause analysis|tracing errors)\b",
+    "data modeling": r"\b(?:designed|created|normalized|modelled|modeled) .{0,35}(?:database schema|relational schema|entity relationships)\b",
+    "communication": r"\b(?:presented .{0,50}(?:conference|stakeholders|clients)|communicated|delivered presentations)\b",
     "unit testing": r"\b(?:pytest|JUnit|Jest|unit tests?|test suite)\b",
     "automated testing": r"\b(?:pytest|JUnit|Jest|Playwright|Selenium|Cypress|unit tests?|integration tests?|test suite)\b",
     "testing": r"\b(?:tests?|pytest|JUnit|Jest|QA|Playwright|Selenium)\b",
@@ -89,10 +94,19 @@ def keywords(jd, company=""):
     return (hits + extra[:max(6, 36 - len(hits))])[:36]
 
 
+LEGACY_GOAL = r"\par\noindent\textbf{Career objectives.} "
+
+
+def strip_objectives(source):
+    # Only remove the previous generator's exact one-line format.
+    return "".join(line for line in source.splitlines(keepends=True)
+                   if not (line.startswith(LEGACY_GOAL) and line.rstrip().endswith(r"\par")))
+
+
 def analyze(data, candidate, semantics=None):
     jd = data["jd"]
     terms = keywords(jd, data.get("company"))
-    before, after = plain(data["base"]), plain(candidate)
+    before, after = plain(strip_objectives(data["base"])), plain(strip_objectives(candidate))
     verified = []
     matches = (semantics or {}).get("matches", [])
     for pair in matches if isinstance(matches, list) else []:
@@ -134,7 +148,19 @@ EDITS = """ Write a substantive, job-specific revision of this existing resume.
 Read the whole job description for required and preferred skills, tools, methods, responsibilities and domain phrases.
 Systematically audit EVERY editable line (summary, all employment/experience bullets, all project bullets, skills categories,
 coursework, research and achievements) so all relevant supported JD keywords are woven into every natural place they strengthen the resume.
-Treat priority_additions as a mandatory checklist: for EVERY keyword in priority_additions, place it naturally into at least one relevant editable line (Summary, Experience/Project bullets, AND the appropriate Skills line) so none of those supported keywords remain missing.
+Map EVERY missing_jd_keywords phrase to the strongest evidence in master or verified_facts.
+Use line_context for section, project and skills labels. Use the exact phrase naturally in that line.
+For each key in suggested_lines, rewrite one of its indicated lines to include that exact string.
+Example: "Added pytest tests and a Redis cache to reduce database calls by 25%." can become
+"Implemented testing with pytest and Redis caching to reduce database calls by 25%."
+Omit unsupported_skills from all edits. Never borrow facts, numbers or skills from examples.
+Prioritize priority_additions. Put methods and outcomes in the relevant project or experience bullet first,
+broader strengths in the summary, and verified tools in their correct skills category. Spread edits across sections.
+For example, a bullet about JWT access controls can explain how JWT improves API security.
+Replace generic wording with specific details. Keep every original metric and exact JD match.
+Never add career objectives, aspirations, plans, interests, new sections, hidden text or lists of unrelated terms.
+Only discuss projects retained in the draft. Remove references to omitted projects from the summary when possible.
+If a term lacks factual support, leave it out. Never move technologies or results between projects.
 Second, scan missing_jd_keywords, terms and the full job text for additional relevant tools, methods and domain phrases
 genuinely demonstrated by the applicant's concrete work, even if phrased differently in the master, and use the employer's exact spelling and common acronyms.
 Treat supported_keywords as a starting point, never an allowlist.
@@ -173,6 +199,11 @@ Integrate relevant job keywords throughout the letter, including in the opening,
 Do not put the job title or employer on a line by itself. Do not pad with tools, repeat the resume, invent motivations, infer team size,
 claim experience with employer infrastructure or imply qualifications the applicant lacks. Preserve exact metrics."""
 TASKS = {
+    "projects": """Compare each project with the job's core responsibilities. Consider transferable
+    skills and demonstrated results, not just term overlap. Recommend removal only for clearly unrelated
+    projects. Keep the strongest projects, unique relevant skills and projects with uncertain relevance.
+    Return {"reviews":{"ID":{"remove":false,"reason":"Brief concrete explanation"}}} for every provided ID.
+    Never generate source code or edit project content.""",
     "identify": "Extract company and role from this vacancy as JSON string fields company and role. Leave unknowns empty.",
     "optimize": EDITS + REVIEW,
     "analyze": "Compare the master and current resume against the JD. Return semantic review only." + REVIEW,
@@ -182,7 +213,7 @@ TASKS = {
     "fix": "Fix compilation errors using the log. Preserve wording. Return complete standalone LaTeX under tex and a message.",
     "ask": "Answer the user about this application and suggest concrete edits in plain text under message. Do not return tex."
 }
-LIMITS = {"identify": 400, "letter": 1650, "rewrite_letter": 1650, "ask": 1100,
+LIMITS = {"identify": 400, "letter": 1650, "rewrite_letter": 1650, "ask": 1100, "projects": 1200,
           "analyze": 1200, "rewrite": 3200, "optimize": 4200, "fix": 4400}
 groq_lock = threading.Lock()
 
@@ -279,6 +310,7 @@ def clean_body(source):
 def slots(source):
     """Map each editable line to its literal prefix, text field and suffix."""
     result = {}
+    headings = {p["id"] for p in projects.blocks(source)}
     active = False
     for n, line in enumerate(source.splitlines(), 1):
         if r"\begin{document}" in line:
@@ -286,7 +318,7 @@ def slots(source):
             continue
         if r"\end{document}" in line:
             break
-        if not active or re.search(r"(?<!\\)%|https?://|@|\d{7}|\$|\\(?:section|subsection|href|resumeLink|url|begin|end)\b|(?<!\\)&", line):
+        if not active or n in headings or re.search(r"(?<!\\)%|https?://|@|\d{7}|\$|\\(?:section|subsection|href|resumeLink|url|begin|end)\b|(?<!\\)&", line):
             continue
         match = re.fullmatch(r"(\s*\\(?:resumeItem|resumeSubItem)\s*\{)(.*)(\}\s*)", line)
         if not match:
@@ -300,7 +332,7 @@ def slots(source):
         text = re.sub(r"\\textbf\{([^{}]+)\}", r"**\1**", part)
         text = re.sub(r"\\emph\{([^{}]+)\}", r"*\1*", text)
         text = re.sub(r"\\([&%$#_])", r"\1", text)
-        if any(c in text for c in "\\{}") or len(text.strip()) < 12 or re.search(r"[\d]{4}\s*[-–]", text):
+        if any(c in text for c in "\\{}") or len(text.strip()) < (1 if r"\textbf{" in start else 12) or re.search(r"[\d]{4}\s*[-–]", text):
             continue
         result[str(n)] = (start, text, end)
     return result
@@ -413,6 +445,53 @@ def build_letter(data, master, paragraphs):
             "\n\nSincerely,\\par\n" + escape(name) + "\n" + END)
 
 
+def project_review(data):
+    source = data["resume"]
+    blocks = projects.blocks(source)
+    check(len(blocks) >= 2, "Review needs at least two clearly separated projects with headings and bullet lists.", 422)
+    lines = source.splitlines()
+    terms = keywords(data["jd"], data.get("company"))
+    excerpts = {}
+    for block in blocks:
+        body = compact("\n".join(lines[block["id"]-1:block["end"]]))
+        excerpts[str(block["id"])] = body[:700]
+        block["matches"] = [t for t in terms if contains(body, t)]
+    reviews = {}
+    if KEY and len(str(excerpts)) < 10000:
+        payload = dict(role=data["role"], job=relevant(data["jd"], terms, 2400), projects=excerpts)
+        try:
+            with groq_lock:
+                reviews = completion("projects", json.dumps(payload, ensure_ascii=False)).get("reviews")
+        except HTTPException:
+            pass  # Manual selection and keyword matches still work without a provider.
+    for block in blocks:
+        review = reviews.get(str(block["id"])) if isinstance(reviews, dict) else None
+        block["reason"] = str(review.get("reason") or "")[:300] if isinstance(review, dict) else ""
+        block["remove"] = bool(block["reason"] and review.get("remove") is True)
+    if all(p["remove"] for p in blocks):
+        for p in blocks:
+            p["remove"] = False
+    return {"projects":blocks}
+
+
+def line_context(source, fields):
+    """Group editable IDs by section and project, even after an earlier round of editing."""
+    labels = {}
+    names = {n:p["title"] for p in projects.blocks(source) for n in range(p["id"], p["end"]+1)}
+    section = "Profile"
+    for n, line in enumerate(source.splitlines(), 1):
+        heading = projects.SECTION.match(line)
+        if heading:
+            section = heading[1]
+        key = str(n)
+        if key in fields:
+            label = re.search(r"\\textbf\{([^{}]+):\}", fields[key][0])
+            detail = names.get(n) or (label[1] if label else "")
+            title = section + (" / " + detail if detail else "")
+            labels.setdefault(title, []).append(key)
+    return labels
+
+
 def prompt_data(data, master, action, doc, request, facts, fields, small=False):
     terms = keywords(data.get("jd", ""), data.get("company", ""))
     draft = data.get(doc, "")
@@ -432,22 +511,31 @@ def prompt_data(data, master, action, doc, request, facts, fields, small=False):
     if action in ("optimize", "rewrite", "letter", "rewrite_letter"):
         evidence = clean_body(master) + " " + " ".join(ctx["verified_facts"])
         ctx["supported_keywords"] = [t for t in terms if supported(evidence, t)]
-        ctx["priority_additions"] = [t for t in ctx["supported_keywords"] if not contains(clean_body(draft), t)]
+        visible = plain(draft)
+        ctx["priority_additions"] = [t for t in ctx["supported_keywords"] if not contains(visible, t)]
         if action in ("optimize", "rewrite"):
-            ctx["missing_jd_keywords"] = [t for t in terms if not contains(clean_body(draft), t)
-                                          and t not in ctx["priority_additions"]]
+            ctx["missing_jd_keywords"] = [t for t in terms if not contains(visible, t)]
     if action in ("optimize", "analyze"):
         ctx["terms"] = terms
     if action in ("optimize", "rewrite"):
         check(fields, "No editable resume lines found. Use the assistant’s question mode for suggestions.", 422)
         editable = {}
         remaining = budget
-        for key, (_, text, _) in sorted(fields.items(), key=lambda v: -sum(
-                contains(v[1][1], t) for t in terms)):
+        def rank(item):
+            text = item[1][1]
+            return (-sum(supported(text,t) for t in ctx["priority_additions"]),
+                    -sum(contains(text,t) for t in terms))
+        for key, (_, text, _) in sorted(fields.items(), key=rank):
             if len(text) <= remaining:
                 editable[key] = text
                 remaining -= len(text)
         check(editable, "Split long resume paragraphs onto separate lines before editing.", 422)
+        ctx["line_context"] = line_context(draft, {k:fields[k] for k in editable})
+        if action == "optimize":
+            ctx["suggested_lines"] = {t:[k for k,text in editable.items() if supported(text,t)]
+                                      for t in ctx["priority_additions"]}
+            ctx["unsupported_skills"] = [t for t in ctx["missing_jd_keywords"]
+                                         if t in SKILLS and t not in ctx["supported_keywords"]]
         if master == draft:
             # Encode the original only once. Preserve the project/section context of each numbered line.
             body = master.partition(r"\begin{document}")[2].partition(r"\end{document}")[0]
@@ -474,13 +562,132 @@ def prompt_data(data, master, action, doc, request, facts, fields, small=False):
     return ctx
 
 
-def suggest(data, action, doc, request, facts, *, correction=""):
-    master = data.get("base", data["resume"])
+def fill_skill_gaps(source, fields, accepted, pending, context):
+    """Use a compatible existing skills row for verified concepts missed in both passes."""
+    concepts = {"testing","automated testing","unit testing","caching","debugging","troubleshooting",
+                "security","scalability","reliability","performance optimization","software development",
+                "system design","data modeling","data processing","model evaluation","code reviews"}
+    gaps = [t for t in pending if t in context["priority_additions"] and t in SKILLS
+            and t not in {"bachelor","master","PhD","PMP","MBA"}]
+    if not gaps:
+        return
+    lines = source.splitlines()
+    for key,(prefix,old,_) in fields.items():
+        label = re.search(r"\\textbf\{([^{}]+):\}", prefix)
+        generic = (label and label[1].lower() in {"technical skills","skills"}) or (
+            not label and int(key)>1 and "," in old and not old.endswith(".") and
+            re.fullmatch(r"\\section\*?\{(?:Technical )?Skills\}",lines[int(key)-2].strip(),re.I))
+        methods = label and label[1].lower() in {"concepts","core cs","engineering practices","methods"}
+        for term in gaps.copy():
+            if generic or (methods and term in concepts):
+                new = accepted.get(key,old).rstrip(", ") + ", " + term
+                if len(new) <= max(200, len(old)*2):
+                    accepted[key] = new
+                    gaps.remove(term)
+
+
+def optimize(data, master, fields, context, result, removed):
+    """Merge accepted line edits, then target omissions without losing the first pass."""
+    source = data["resume"]
+    terms = context["terms"]
+    facts = " ".join(context["verified_facts"])
+    reference = clean_body(master) + " " + facts
+    lines = master.splitlines()
+    originals = {p["title"]:compact("\n".join(lines[p["id"]-1:p["end"]])) for p in projects.blocks(master)}
+    evidence = {}
+    for p in projects.blocks(source):
+        if p["title"] in originals:
+            scoped = originals[p["title"]] + " " + " ".join(
+                f for f in context["verified_facts"] if contains(f, p["title"].split(" - ")[0]))
+            evidence.update({str(i):scoped for i in range(p["id"], p["end"]+1)})
+    accepted = {}
+    invalid_numbers = False
+    pending = context["missing_jd_keywords"]
+    for attempt in range(2):
+        if attempt:
+            retry = [t for t in pending if t not in SKILLS or supported(reference, t)]
+            if not any("education" in label.lower() for label in context["line_context"]):
+                retry = [t for t in retry if t not in {"bachelor","master","PhD","MBA"}]
+            if not retry:
+                break
+            repair = dict(context)
+            ids = repair.pop("editable_master_ids", repair.get("editable_draft", {}))
+            repair.update(editable_draft={k:accepted.get(k, fields[k][1]) for k in ids},
+                          suggested_lines={t:v for t,v in context["suggested_lines"].items() if t in retry},
+                          missing_jd_keywords=retry,
+                          priority_additions=[t for t in retry if supported(reference,t)],
+                          required_correction="Only return line edits that add a missing exact phrase in context. "
+                          "Preserve all previous matches. Use existing sections only. Skip unsupported terms.")
+            try:
+                with groq_lock:
+                    output = completion("optimize", json.dumps(repair, ensure_ascii=False, separators=(",",":")))
+            except HTTPException:
+                if not accepted and not removed:
+                    raise
+                break
+        else:
+            output = result
+        _, candidates = apply_edits(source, fields, output.get("edits") or {}, substantive=True)
+        for c in candidates:
+            key, new = str(c["line"]), c["after"]
+            old = accepted.get(key, c["before"])
+            proof = evidence.get(key, reference)
+            if numbers(new) - numbers(proof):
+                invalid_numbers = True
+                continue
+            if (numbers(old) - numbers(new) or unsupported(new, proof)
+                    or re.search(r"\b(?:career objectives?|aspiring to|eager to learn|seeking to|I would)\b", new, re.I)
+                    or any(contains(old,t) and not contains(new,t) for t in terms)):
+                continue
+            if attempt and not any(contains(new,t) for t in retry):
+                continue
+            accepted[key] = new
+        tex, changes = apply_edits(source, fields, accepted)
+        visible = plain(tex)
+        pending = [t for t in terms if not contains(visible,t)]
+    fill_skill_gaps(source, fields, accepted, pending, context)
+    tex, changes = apply_edits(source, fields, accepted)
+    check(len(tex) <= 120000, "The optimized document exceeds the resume size limit.", 422)
+    if not changes and not removed and invalid_numbers:
+        raise HTTPException(422, "Unverified numbers were blocked. Review your master and retry.")
+    stats = analyze(data, tex, result)
+    pending = stats["after"]["missing"]
+    added = [t for t in context["missing_jd_keywords"] if t in stats["after"]["matched"]]
+    message = "Added exact matches for " + ", ".join(added) + "." if added else "No new exact matches."
+    if pending:
+        message += " Still missing — " + ", ".join(pending) + "."
+    if not changes and not removed:
+        return {"message": message + " No changes to apply. Add verified details in Knowledge base."}
+    return dict(tex=tex, changes=changes+removed, message=message, analysis=stats)
+
+
+def suggest(data, action, doc, request, facts, *, correction="", project_ids=()):
+    if action == "projects":
+        return project_review(data)
+    if action == "prune":
+        tex, changes = projects.remove(data["resume"], project_ids)
+        stats = analyze(data, tex)
+        lost = [t for t in analyze(data, data["resume"])["after"]["matched"] if t in stats["after"]["missing"]]
+        message = "Only the selected projects will be removed from this workspace."
+        if lost:
+            message += " Keywords lost — " + ", ".join(lost) + "."
+        return dict(tex=tex, changes=changes, analysis=stats, message=message)
+    if doc == "resume" and action == "rewrite" and re.fullmatch(
+            r"\s*add (?:all )?(?:missing |supported |relevant )?(?:JD |ATS )?keywords[.! ]*", request, re.I):
+        action = "optimize"
+    master = strip_objectives(data.get("base", data["resume"]))
+    removed = []
+    if action == "optimize":
+        removed = [dict(line=n, title="Previous career objectives", before=plain(line), after="")
+                   for n,line in enumerate(data["resume"].splitlines(),1) if line and not strip_objectives(line)]
+        data = {**data, "resume":strip_objectives(data["resume"])}
+    if doc == "resume" and action in ("optimize","rewrite"):
+        master = projects.retained_master(master, data["resume"])
     if not KEY and action in ("letter", "optimize", "analyze"):
         stats = analyze(data, master)
         if action == "letter":
             return {"tex": local_letter(data, stats), "message": "Local draft using resume excerpts. Edit the wording before sending."}
-        source = rank_sections(master, stats["terms"]) if action == "optimize" else data["resume"]
+        source = rank_sections(data["resume"], stats["terms"]) if action == "optimize" else data["resume"]
         return {"tex": source, "analysis": analyze(data, source),
                 "message": "Local keyword matching only. Add a Groq key for rewriting and semantic review."}
     if doc == "letter" and action == "rewrite":
@@ -498,15 +705,14 @@ def suggest(data, action, doc, request, facts, *, correction=""):
                 if exc.status_code != 413 or small or action == "fix":
                     raise
     message = str(result.get("message", ""))[:5000]
+    if action == "optimize":
+        return optimize(data, master, fields, context, result, removed)
     if action == "ask":
         check(message, "Groq returned no answer. Try a more specific request.", 502)
         return {"message": message}
     changes = []
     if fields:
-        tex, changes = apply_edits(data["resume"], fields, result.get("edits"), substantive=action=="optimize")
-        if action == "optimize" and not correction and len(fields) >= 3 and len(changes) < 3:
-            return suggest(data, action, doc, request, facts, correction=
-                           "Rewrite the summary and strongest project bullets using specific outcomes and supported JD phrases. Avoid cosmetic edits.")
+        tex, changes = apply_edits(data["resume"], fields, result.get("edits"))
         check(changes, "No valid wording changes were suggested. Try requesting a specific bullet edit.", 422)
     elif action in ("letter", "rewrite_letter"):
         tex = build_letter(data, master, result.get("paragraphs"))

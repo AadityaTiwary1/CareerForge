@@ -332,6 +332,7 @@ function editor(){
   $('#pane').innerHTML=`<div class="tools doctools">
     ${isJob?btn(letter?'letter':'optimize',letter?'Generate letter':'Optimize resume','sparkles','primary'):''}
     ${isJob?btn('assistant','Assistant','bot'):''}
+    ${isJob&&!letter?btn('projects','Review projects','list-checks'):''}
     ${ib('history','history','Version history')}<span class="spacer"></span>
     <span id="saveState">Saved</span>${ib('save','save','Save document')+btn('compile','Compile','play',isJob?'':'primary')}
     ${ib('download','download','Download files')}
@@ -431,7 +432,7 @@ function analysis(){
   const tags=list=>list.map(t=>`<span class="tag">${esc(t)}</span>`).join('')||'<span class="muted">None</span>';
   const bullets=items=>items.map(t=>`<li>${esc(t)}</li>`).join('')||'<li>No evidence identified.</li>';
   $('#pane').innerHTML=`<div class="reading">
-    <div class="between"><h2>Estimated compatibility</h2>${btn('analyze',state.ai?'Review with AI':'Recalculate','scan-line','primary')}</div>
+    <div class="between"><h2>Estimated compatibility</h2><div class="actions">${btn('analyze',state.ai?'Review with AI':'Recalculate','scan-line')}${state.ai&&a.after.missing.length?btn('optimize','Add missing keywords','sparkles','primary'):''}</div></div>
     <p>Keyword coverage is an estimate. Related evidence earns half credit. Employers use different screening criteria.</p>
     <div class="pair">${['before','after'].map((k,i)=>`<section class="panel pad"><h3>${i?'Current resume':'Original master'}</h3><h1>${a[k].score==null?'—':a[k].score+'%'}</h1><p>Matched keywords</p>${tags(a[k].matched)}<p>Missing exact keywords</p>${tags(a[k].missing)}<p>Related experience</p>${tags(a[k].related)}</section>`).join('')}</div>
     <h2>Relevant experience</h2><ul>${bullets(a.experience)}</ul>
@@ -461,20 +462,34 @@ function assistant(){
     ${field('Your request','request','','required maxlength="3000"',4)}
     <label>Response<select name="action"><option value="rewrite">Suggest an edit</option><option value="ask">Answer a question</option></select></label>`,'Send',data=>assist(data.action,data.request));
 }
-async function assist(action,request=''){
+function reviewProjects(items,r){
+  const choices=items.map(p=>`<label class="project-choice">
+    <input type="checkbox" name="remove-${p.id}" ${p.remove?'checked':''}>
+    <span><b>${esc(p.title)}</b>${p.remove?' <span class="tag">Suggested removal</span>':''}
+    ${p.reason?`<span>${esc(p.reason)}</span>`:''}
+    <small>${p.matches.length?'Matched terms · '+esc(p.matches.join(', ')):'No exact keyword matches'}</small></span></label>`).join('');
+  popup('Review projects',`<p>Select projects to remove from this application. Keep at least one. Your master resume stays unchanged.</p>${choices}`,'Preview removal',data=>{
+    const ids=items.filter(p=>data['remove-'+p.id]).map(p=>p.id);
+    if(!ids.length||ids.length===items.length)throw Error('Select at least one project to remove and one to keep.');
+    if(record?.id!==r.id||record.rev!==r.rev||tab!=='resume')throw Error('Reopen the project review for the current resume.');
+    return assist('prune','',ids);
+  },true);
+}
+async function assist(action,request='',project_ids=[]){
   const r=record,which=tab;
   if(cm)cm.setOption('readOnly',true);
   let res;
   const waiting=setTimeout(()=>{
     if($('#busy')&&!$('#busy').hidden)$('#busy').lastElementChild.textContent='Waiting for Groq… Short rate limits retry automatically.';
   },10000);
-  try{res=await api(itemPath(r)+'/'+(which==='ats'?'resume':which)+'/assist?rev='+r.rev,'POST',{action,request})}
+  try{res=await api(itemPath(r)+'/'+(which==='ats'?'resume':which)+'/assist?rev='+r.rev,'POST',{action,request,project_ids})}
   finally{clearTimeout(waiting);cm?.setOption('readOnly',false)}
   if(record?.id!==r.id||tab!==which)return;
+  if(res.projects)return reviewProjects(res.projects,r);
   if(res.row){record=res.row;analysis();icons();notify('Analysis updated');return}
   if(!res.token){popup('Assistant',`<p class="pre">${esc(res.message)}</p>${btn('assistant','Ask another question','bot')}`);return}
   const emphasis=text=>esc(text).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\*([^*]+)\*/g,'<em>$1</em>');
-  const edits=res.changes?.map(c=>`<section class="revision"><strong>Line ${c.line}</strong><del>${emphasis(c.before)}</del><ins>${emphasis(c.after)}</ins></section>`).join('');
+  const edits=res.changes?.map(c=>`<section class="revision"><strong>${c.title?'Remove · '+esc(c.title):'Line '+c.line}</strong><del class="pre">${emphasis(c.before)}</del>${c.after?'<ins>'+emphasis(c.after)+'</ins>':''}</section>`).join('');
   const preview=edits?edits+'<details><summary>View complete LaTeX</summary><pre>'+esc(res.tex)+'</pre></details>':'<pre>'+esc(res.tex)+'</pre>';
   popup('Review suggestion',`<p>${esc(res.message)}</p><small>Verify all claims before applying. The current version stays in history.</small>${preview}`,'Apply changes',async()=>{
     record=await api(itemPath(r)+'/accept/'+res.token,'POST');close();editor();icons();notify('Changes saved');
@@ -508,7 +523,7 @@ function go(hash){
   else location.hash=hash;
 }
 async function run(act,id=''){
-  const message=['optimize','letter','analyze','fix'].includes(act)?'Preparing suggestion…':act==='compile'?'Compiling…':['copy','history','pin','default','save','theme','clean'].includes(act)?'Working…':'';
+  const message=['projects','optimize','letter','analyze','fix'].includes(act)?'Preparing suggestion…':act==='compile'?'Compiling…':['copy','history','pin','default','save','theme','clean'].includes(act)?'Working…':'';
   await task(message,async()=>{
     if(act==='close'){close();return}
     if(act==='menu'){document.body.classList.toggle(matchMedia('(max-width: 960px)').matches?'menuopen':'collapsed');return}
@@ -548,7 +563,7 @@ async function run(act,id=''){
       case 'download':return downloads();
       case 'prompt':$('#modal textarea').value=id;return;
       case 'assistant':return assistant();
-      case 'letter':case 'optimize':case 'analyze':case 'fix':return assist(act);
+      case 'projects':case 'letter':case 'optimize':case 'analyze':case 'fix':return assist(act);
     }
   });
 }

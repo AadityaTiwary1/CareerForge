@@ -362,8 +362,9 @@ def download(item: UUID, name: Literal["original", "resume.pdf", "resume.tex", "
 
 
 class Prompt(BaseModel):
-    action: Literal["analyze", "optimize", "letter", "rewrite", "ask", "fix"]
+    action: Literal["analyze", "optimize", "letter", "rewrite", "ask", "fix", "projects", "prune"]
     request: str = Field(default="", max_length=3000)
+    project_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
 proposals = {}
@@ -374,10 +375,10 @@ def assist(item: UUID, doc: DOC, rev: int, prompt: Prompt):
     row = current(item, rev)
     document(row, doc)
     check(row["kind"] == "job" or prompt.action == "fix", "Create a workspace for tailoring.")
-    check(prompt.action not in ("analyze", "optimize", "letter") or
+    check(prompt.action not in ("analyze", "optimize", "letter", "projects", "prune") or
           doc == ("letter" if prompt.action == "letter" else "resume"), "Select the correct document.")
     facts = [x["data"]["name"] + ": " + x["data"]["text"] for x in db.rows(kind="fact")] if writing.KEY else []
-    result = writing.suggest(row["data"], prompt.action, doc, prompt.request, facts)
+    result = writing.suggest(row["data"], prompt.action, doc, prompt.request, facts, project_ids=prompt.project_ids)
     with lock:
         row = current(item, rev)
         if prompt.action == "analyze":
