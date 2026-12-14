@@ -431,9 +431,9 @@ function analysis(){
   const tags=list=>list.map(t=>`<span class="tag">${esc(t)}</span>`).join('')||'<span class="muted">None</span>';
   const bullets=items=>items.map(t=>`<li>${esc(t)}</li>`).join('')||'<li>No evidence identified.</li>';
   $('#pane').innerHTML=`<div class="reading">
-    <div class="between"><h2>Estimated compatibility</h2><div class="actions">${btn('analyze',state.ai?'Review with AI':'Recalculate','scan-line')}${state.ai&&a.after.missing.length?btn('optimize','Add missing keywords','sparkles','primary'):''}</div></div>
+    <div class="between"><h2>Estimated compatibility</h2>${btn('analyze',state.ai?'Review with AI':'Recalculate','scan-line','primary')}</div>
     <p>Keyword coverage is an estimate. Related evidence earns half credit. Employers use different screening criteria.</p>
-    <div class="pair">${['before','after'].map((k,i)=>`<section class="panel pad"><h3>${i?'Current resume':'Original master'}</h3><h1>${a[k].score==null?'—':a[k].score+'%'}</h1><p>Matched keywords</p>${tags(a[k].matched)}${i&&a.objectives?.length?'<p>Matched only in career objectives</p>'+tags(a.objectives):''}<p>Missing exact keywords</p>${tags(a[k].missing)}<p>Related experience</p>${tags(a[k].related)}</section>`).join('')}</div>
+    <div class="pair">${['before','after'].map((k,i)=>`<section class="panel pad"><h3>${i?'Current resume':'Original master'}</h3><h1>${a[k].score==null?'—':a[k].score+'%'}</h1><p>Matched keywords</p>${tags(a[k].matched)}<p>Missing exact keywords</p>${tags(a[k].missing)}<p>Related experience</p>${tags(a[k].related)}</section>`).join('')}</div>
     <h2>Relevant experience</h2><ul>${bullets(a.experience)}</ul>
     <h2>Qualifications to check</h2><ul>${bullets(a.requirements)}</ul>
     <h2>Semantic review</h2><p class="pre">${esc(a.semantic||(state.ai?'Run an AI review to check for qualification gaps.':'Add a Groq key for semantic analysis.'))}</p>
@@ -457,7 +457,7 @@ function details(){
 }
 function assistant(){
   popup('Workspace assistant',`<p>Use the saved master and verified knowledge to improve this ${tab==='letter'?'cover letter':'resume'}.</p>
-    <div class="actions">${(tab==='letter'?['Expand with two relevant projects','Make it more personal','Shorten this letter']:['Add all missing JD keywords','Sharpen the bullets','Emphasize relevant skills','Shorten to one page']).map(t=>btn('prompt',t,'','',t)).join('')}</div>
+    <div class="actions">${(tab==='letter'?['Expand with two relevant projects','Make it more personal','Shorten this letter']:['Add supported JD keywords','Sharpen the bullets','Emphasize relevant skills','Shorten to one page']).map(t=>btn('prompt',t,'','',t)).join('')}</div>
     ${field('Your request','request','','required maxlength="3000"',4)}
     <label>Response<select name="action"><option value="rewrite">Suggest an edit</option><option value="ask">Answer a question</option></select></label>`,'Send',data=>assist(data.action,data.request));
 }
@@ -474,7 +474,7 @@ async function assist(action,request=''){
   if(res.row){record=res.row;analysis();icons();notify('Analysis updated');return}
   if(!res.token){popup('Assistant',`<p class="pre">${esc(res.message)}</p>${btn('assistant','Ask another question','bot')}`);return}
   const emphasis=text=>esc(text).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\*([^*]+)\*/g,'<em>$1</em>');
-  const edits=res.changes?.map(c=>`<section class="revision"><strong>${c.objective?'Career objectives':'Line '+c.line}</strong>${c.before?'<del>'+emphasis(c.before)+'</del>':''}<ins>${emphasis(c.after)}</ins></section>`).join('');
+  const edits=res.changes?.map(c=>`<section class="revision"><strong>Line ${c.line}</strong><del>${emphasis(c.before)}</del><ins>${emphasis(c.after)}</ins></section>`).join('');
   const preview=edits?edits+'<details><summary>View complete LaTeX</summary><pre>'+esc(res.tex)+'</pre></details>':'<pre>'+esc(res.tex)+'</pre>';
   popup('Review suggestion',`<p>${esc(res.message)}</p><small>Verify all claims before applying. The current version stays in history.</small>${preview}`,'Apply changes',async()=>{
     record=await api(itemPath(r)+'/accept/'+res.token,'POST');close();editor();icons();notify('Changes saved');

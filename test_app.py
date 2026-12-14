@@ -191,7 +191,6 @@ class Workflow(unittest.TestCase):
         row = self.apply(row, {"resume": MASTER + "\n% invented-draft-only"})
         key = next(k for k, v in writing.slots(MASTER).items() if "25" in v[1])
         response = {"edits": {key:"Cut reporting times by 25% using **Python** and SQL."}, "assessment":"Check the degree requirement.",
-                    "objectives":["Explore Tableau for reporting workflows."],
                     "matches":[{"keyword":"Tableau", "evidence":"nonexistent evidence"}]}
         def complete(*args, **kw):
             return httpx.Response(200, json={"choices":[{"message":{"content":json.dumps(response)},"finish_reason":"stop"}]})
@@ -326,61 +325,6 @@ class Workflow(unittest.TestCase):
                                   MASTER, "optimize", "resume", "", [], writing.slots(MASTER))
         self.assertIn("missing_jd_keywords", ctx)
         self.assertIn("Tableau", ctx["missing_jd_keywords"])
-
-    def test_coverage_after_rejected_edits(self):
-        src = documents.resume_tex("Alex Example\nExperience\n- Wrote pytest tests for an API.\nSkills\nPython, SQL, Excel")
-        data = dict(base=src, resume=src, role="Engineer", jd="Go, testing, caching, Python, SQL, APIs, code reviews")
-        line = next(k for k, v in writing.slots(src).items() if "pytest" in v[1])
-        first = {"edits":{line:"Implemented caching in Go."},
-                 "objectives":["Explore **Go** for service development."]}
-        second = {"objectives":["Evaluate caching strategies during code reviews."]}
-        with patch.object(writing,"KEY","test"), patch.object(writing,"completion",side_effect=[first,second]) as calls:
-            result = writing.suggest(data,"rewrite","resume","Add all missing JD keywords",[])
-        self.assertEqual([c.args[0] for c in calls.call_args_list], ["optimize","coverage"])
-        first_payload, retry = [json.loads(c.args[1]) for c in calls.call_args_list]
-        self.assertIn("testing", first_payload["missing_jd_keywords"])
-        self.assertIn("testing", first_payload["priority_additions"])
-        self.assertEqual(set(retry["missing_jd_keywords"]), {"code reviews","caching"})
-        self.assertNotIn("Implemented", result["tex"])
-        self.assertIn("Wrote pytest", result["tex"])
-        self.assertEqual(result["analysis"]["after"]["missing"], [])
-        self.assertEqual(set(result["analysis"]["objectives"]), {"Go","code reviews","caching"})
-        self.assertNotIn("Explore Go", str(result["analysis"]["experience"]))
-        self.assertNotIn("**", result["tex"])
-        if documents.compiler():
-            pdf, _ = documents.compile_tex(result["tex"])
-            text = documents.PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
-            self.assertIn("Explore Go", text)
-        with patch.object(writing,"KEY","test"), patch.object(writing,"completion",return_value={"edits":{}}) as calls:
-            repeat = writing.suggest({**data,"resume":result["tex"]},"optimize","resume","",[])
-            self.assertNotIn("tex",repeat)
-            self.assertEqual(calls.call_count,1)
-
-    def test_incomplete_coverage(self):
-        data = dict(base=MASTER, resume=MASTER, role="Engineer", jd="Python SQL Excel Go C# PhD")
-        bad = {"objectives":[r"Explore Go \input{file}.","I built a Go service.","Learn C# after my PhD."]}
-        with patch.object(writing,"KEY","test"), patch.object(writing,"completion",side_effect=[bad,app.HTTPException(429)]):
-            result = writing.suggest(data,"optimize","resume","",[])
-        self.assertNotIn("input",result["tex"])
-        self.assertIn(r"C\#", result["tex"])
-        self.assertNotIn("PhD", result["tex"])
-        self.assertEqual(result["analysis"]["after"]["missing"], ["PhD"])
-        self.assertIn("PhD",result["message"])
-
-    def test_dense_keyword_checklist(self):
-        existing = ("SQL APIs AI security scalability software development data structures "
-                    "algorithms system design problem early ownership solution performance")
-        gaps = ("Go communication testing reliability caching code reviews data modeling debugging "
-                "troubleshooting explain take careers fundamentals understand customer decisions "
-                "learn impact judgment implementation needs components")
-        src = documents.resume_tex("Alex Example\nSkills\n" + existing)
-        data = dict(base=src, resume=src, role="Engineer", jd=(existing+" "+gaps+". ")*2)
-        self.assertEqual(len(writing.analyze(data,src)["after"]["missing"]),22)
-        with patch.object(writing,"KEY","test"), patch.object(writing,"completion",return_value={"edits":{}}):
-            result = writing.suggest(data,"optimize","resume","",[])
-        self.assertEqual(result["analysis"]["after"]["missing"],[])
-        self.assertEqual(len(result["analysis"]["objectives"]),22)
-        self.assertIn(existing,result["tex"])
 
 
 if __name__=="__main__":

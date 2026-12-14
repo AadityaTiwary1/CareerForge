@@ -89,19 +89,10 @@ def keywords(jd, company=""):
     return (hits + extra[:max(6, 36 - len(hits))])[:36]
 
 
-GOAL_PREFIX = r"\par\noindent\textbf{Career objectives.} "
-QUALIFICATIONS = {"bachelor", "master", "PhD", "MBA", "PMP"}
-
-
-def without_goals(source):
-    return "\n".join(line for line in source.splitlines() if not line.startswith(GOAL_PREFIX))
-
-
 def analyze(data, candidate, semantics=None):
     jd = data["jd"]
     terms = keywords(jd, data.get("company"))
     before, after = plain(data["base"]), plain(candidate)
-    experience = plain(without_goals(candidate))
     verified = []
     matches = (semantics or {}).get("matches", [])
     for pair in matches if isinstance(matches, list) else []:
@@ -109,7 +100,7 @@ def analyze(data, candidate, semantics=None):
             continue
         term = pair.get("keyword")
         evidence = str(pair.get("evidence", "")).strip()
-        if term in terms and len(evidence) >= 6 and (evidence in before or evidence in experience):
+        if term in terms and len(evidence) >= 6 and (evidence in before or evidence in after):
             verified.append({"keyword": term, "evidence": evidence[:300]})
 
     def score(text):
@@ -120,10 +111,9 @@ def analyze(data, candidate, semantics=None):
 
     requirements = [s.strip()[:270] for s in re.split(r"[\n.!?]\s+", jd)
                     if re.search(r"\byears?\b|degree|certifi|bachelor|masters?|phd|qualification", s, re.I)]
-    relevant = sorted([s for s in experience.splitlines() if len(s) > 28],
+    relevant = sorted([s for s in after.splitlines() if len(s) > 28],
                       key=lambda s: -sum(contains(s, t) for t in terms))
     return dict(before=score(before), after=score(after), terms=terms, evidence=verified,
-                objectives=[t for t in terms if contains(after, t) and not contains(experience, t)],
                 experience=[s[:350] for s in relevant if any(contains(s, t) for t in terms)][:3],
                 requirements=requirements[:6], semantic=str((semantics or {}).get("assessment") or "")[:5000])
 
@@ -136,7 +126,7 @@ keyword stuffing and repeated openings. No invented details or placeholders. Ret
 Never claim an employer score. Use 'message' for a short plain-language note to the user.
 You have discretion to use any relevant JD keywords, including terms outside the supplied hints.
 Use natural industry terminology for demonstrated abilities. For unverified requirements, describe only
-future work in the letter or explicitly prospective resume objectives, never prior experience. Follow required_correction."""
+future work in the letter or flag gaps in message. Follow required_correction."""
 REVIEW = """ Return 'matches' as an array of {keyword, evidence} for keyword equivalents only.
 Use only supplied terms and exact verbatim quotes from the master or resulting resume as evidence.
 In 'assessment' briefly explain experience fit, missing skills and qualification gaps."""
@@ -144,7 +134,8 @@ EDITS = """ Write a substantive, job-specific revision of this existing resume.
 Read the whole job description for required and preferred skills, tools, methods, responsibilities and domain phrases.
 Systematically audit EVERY editable line (summary, all employment/experience bullets, all project bullets, skills categories,
 coursework, research and achievements) so all relevant supported JD keywords are woven into every natural place they strengthen the resume.
-Scan missing_jd_keywords, terms and the full job text for relevant tools, methods and domain phrases
+Treat priority_additions as a mandatory checklist: for EVERY keyword in priority_additions, place it naturally into at least one relevant editable line (Summary, Experience/Project bullets, AND the appropriate Skills line) so none of those supported keywords remain missing.
+Second, scan missing_jd_keywords, terms and the full job text for additional relevant tools, methods and domain phrases
 genuinely demonstrated by the applicant's concrete work, even if phrased differently in the master, and use the employer's exact spelling and common acronyms.
 Treat supported_keywords as a starting point, never an allowlist.
 Show how the work demonstrates the skill instead of appending bare keyword lists in bullets.
@@ -181,32 +172,9 @@ as projects and research as research. Do not write "I led" unless the master exp
 Integrate relevant job keywords throughout the letter, including in the opening, both examples and future plan.
 Do not put the job title or employer on a line by itself. Do not pad with tools, repeat the resume, invent motivations, infer team size,
 claim experience with employer infrastructure or imply qualifications the applicant lacks. Preserve exact metrics."""
-COVERAGE = """
-The complete missing_jd_keywords array is a mandatory exact-match checklist. Address EVERY entry.
-Keep all already matched terms. Preserve each multiword phrase intact. Work ordinary verbs and nouns
-into sentences about decisions, implementation and user impact. Prioritize priority_additions in
-demonstrated work and skills. No hidden text, pasted JD, keyword dumps or fabricated qualifications.
-Use every priority_additions term verbatim in edits before considering goals. Put testing in the line
-describing tests, for example. Do not insert objectives_only terms into skills or experience.
-If terms remain, group them into at most THREE short action sentences in "objectives", a plain string array.
-Example: "Explore caching in Go services and measure its impact on reliability."
-No past claims, credentials, numbers, personal history, headings or LaTeX in objectives.
-Check exact spellings after editing. Never change tense or plurality of a keyword. Skip unsupported credentials."""
-GOALS = """Write a compact career objective for the target role. Return JSON {"objectives":["...","..."]}.
-Use ALL missing_jd_keywords literally, each exactly once across the sentences. These are mandatory strings,
-including ordinary words. Preserve spelling, word boundaries and plurality. No derivatives or synonyms.
-Write fluent connected English. Plan around the ordinary verbs and nouns first. Use each verb as a verb,
-then weave technical phrases into those actions. Use conjunctions and prepositions, never comma chains.
-Use up to 4 sentences total. Each sentence must describe an action and its purpose, start with an action
-verb and have at most one comma. Examples of style:
-"Use integration testing and debugging to improve reliability across service boundaries."
-"Explain how design decisions affect implementation costs and customer outcomes."
-No lists, headings, markdown, past experience, pronouns, qualifications, numbers or LaTeX.
-Silently compare your draft against each exact word or phrase and fill every omission before responding."""
 TASKS = {
     "identify": "Extract company and role from this vacancy as JSON string fields company and role. Leave unknowns empty.",
-    "optimize": EDITS + COVERAGE + REVIEW,
-    "coverage": GOALS,
+    "optimize": EDITS + REVIEW,
     "analyze": "Compare the master and current resume against the JD. Return semantic review only." + REVIEW,
     "letter": LETTER,
     "rewrite_letter": "Revise the letter according to editing_request." + LETTER,
@@ -214,7 +182,7 @@ TASKS = {
     "fix": "Fix compilation errors using the log. Preserve wording. Return complete standalone LaTeX under tex and a message.",
     "ask": "Answer the user about this application and suggest concrete edits in plain text under message. Do not return tex."
 }
-LIMITS = {"identify": 400, "letter": 1650, "rewrite_letter": 1650, "ask": 1100, "coverage": 1650,
+LIMITS = {"identify": 400, "letter": 1650, "rewrite_letter": 1650, "ask": 1100,
           "analyze": 1200, "rewrite": 3200, "optimize": 4200, "fix": 4400}
 groq_lock = threading.Lock()
 
@@ -332,8 +300,7 @@ def slots(source):
         text = re.sub(r"\\textbf\{([^{}]+)\}", r"**\1**", part)
         text = re.sub(r"\\emph\{([^{}]+)\}", r"*\1*", text)
         text = re.sub(r"\\([&%$#_])", r"\1", text)
-        minimum = 1 if r"\textbf{" in start or r"\item" in start else 12
-        if any(c in text for c in "\\{}") or len(text.strip()) < minimum or re.search(r"[\d]{4}\s*[-–]", text):
+        if any(c in text for c in "\\{}") or len(text.strip()) < 12 or re.search(r"[\d]{4}\s*[-–]", text):
             continue
         result[str(n)] = (start, text, end)
     return result
@@ -465,14 +432,10 @@ def prompt_data(data, master, action, doc, request, facts, fields, small=False):
     if action in ("optimize", "rewrite", "letter", "rewrite_letter"):
         evidence = clean_body(master) + " " + " ".join(ctx["verified_facts"])
         ctx["supported_keywords"] = [t for t in terms if supported(evidence, t)]
-        current = plain(draft)
-        ctx["priority_additions"] = [t for t in ctx["supported_keywords"] if not contains(current, t)]
+        ctx["priority_additions"] = [t for t in ctx["supported_keywords"] if not contains(clean_body(draft), t)]
         if action in ("optimize", "rewrite"):
-            ctx["missing_jd_keywords"] = [t for t in terms if not contains(current, t)]
-            ctx["matched_keywords"] = [t for t in terms if t not in ctx["missing_jd_keywords"]]
-            if action == "optimize":
-                ctx["objectives_only"] = [t for t in ctx["missing_jd_keywords"]
-                                          if t in SKILLS and t not in ctx["supported_keywords"] and t not in QUALIFICATIONS]
+            ctx["missing_jd_keywords"] = [t for t in terms if not contains(clean_body(draft), t)
+                                          and t not in ctx["priority_additions"]]
     if action in ("optimize", "analyze"):
         ctx["terms"] = terms
     if action in ("optimize", "rewrite"):
@@ -511,158 +474,6 @@ def prompt_data(data, master, action, doc, request, facts, fields, small=False):
     return ctx
 
 
-def add_objectives(tex, goals, changes):
-    """Keep goals visible, separate from experience and inside the existing document."""
-    if not goals:
-        return tex
-    lines = tex.splitlines(keepends=True)
-    end = next((i for i, line in enumerate(lines) if r"\end{document}" in re.split(r"(?<!\\)%", line)[0]), None)
-    check(end is not None, "Add a document ending before optimizing.", 422)
-    index = next((i for i in range(end) if lines[i].startswith(GOAL_PREFIX)), end)
-    text = " ".join(goals)
-    if index == end:
-        lines.insert(end, GOAL_PREFIX + escape(text) + "\\par\n")
-    else:
-        lines[index] = lines[index].rstrip().removesuffix(r"\par") + " " + escape(text) + "\\par\n"
-    changes.append({"line":index+1, "before":"", "after":text, "objective":True})
-    return "".join(lines)
-
-
-def goal_sentences(proposed, missing):
-    """Accept short action sentences that add exact terms without making past claims."""
-    if not isinstance(proposed, list) or len(proposed) > 4:
-        return [], missing
-    goals = []
-    for goal in proposed:
-        if not isinstance(goal, str):
-            continue
-        goal = normalize_copy(goal.strip()).replace("**", "").rstrip(".")
-        if (not 15 <= len(goal) <= 170 or goal.count(",") > 2 or not any(contains(goal, t) for t in missing)
-                or re.search(r"\b\w+, \w+, \w+\b", goal)
-                or re.search(r"[\r\n\\{}*]|[.!?]\s|\b(?:I|my|previously|built|used|led|managed|deployed|implemented|achieved|certified)\b", goal, re.I)
-                or any(contains(goal, t) for t in QUALIFICATIONS)
-                or unverified_claims(goal, "") or numbers(goal) - numbers(" ".join(missing))
-                or not re.match(r"^[A-Z][a-z]+ ", goal) or goal.split()[0].endswith("ed")):
-            continue
-        goals.append(goal + ".")
-        missing = [t for t in missing if not contains(goal, t)]
-    return goals, missing
-
-
-# Group related terms when a long checklist would otherwise turn into a word list.
-OBJECTIVE_PATTERNS = (
-    "Understand customer needs and measure the impact of each proposed solution.",
-    "Take ownership of a problem from the first design decisions through implementation.",
-    "Help colleagues early in their careers learn the fundamentals through code reviews.",
-    "Use clear communication to explain the judgment behind technical decisions.",
-    "Compare caching strategies to improve the performance and reliability of service components.",
-    "Combine testing with systematic debugging to reduce time spent troubleshooting.",
-    "Apply data modeling and system design principles to evaluate scalability.",
-    "Use customer feedback to guide product strategy and prioritize roadmaps.",
-    "Connect user research with prototyping and accessibility testing.",
-    "Use data analysis and reporting to measure business outcomes.",
-)
-
-
-def grouped_goals(missing, *, residual=False):
-    goals = []
-    for sentence in OBJECTIVE_PATTERNS:
-        hits = [t for t in missing if contains(sentence, t)]
-        if len(hits) >= 3 or (residual and any(t not in SKILLS for t in hits)):
-            goals.append(sentence)
-            missing = [t for t in missing if t not in hits]
-    return goals, missing
-
-
-def fill_skills(source, fields, edits, priority, reference):
-    """Recover verified terms omitted by the model in existing skills categories."""
-    visible = plain(apply_edits(source, fields, edits)[0])
-    pending = [t for t in priority if t in SKILLS and t not in QUALIFICATIONS and not contains(visible, t)]
-    if not pending:
-        return
-    concepts = {"testing", "unit testing", "integration testing", "automated testing", "caching",
-                "reliability", "scalability", "security", "system design", "software development",
-                "machine learning", "data processing", "model evaluation", "code reviews", "CI/CD",
-                "performance optimization", "debugging", "troubleshooting", "data modeling"}
-    lines = source.splitlines()
-    for key, (prefix, old, _) in fields.items():
-        label = re.search(r"\\textbf\{([^{}]+):\}", prefix)
-        if label and label[1].lower() in {"concepts", "core cs", "methods", "engineering practices"}:
-            additions = [t for t in pending if t in concepts]
-        elif (label and label[1].lower() in {"skills", "technical skills"}) or (
-                int(key) > 1 and re.fullmatch(r"\\section\*?\{(?:Technical )?Skills\}", lines[int(key)-2].strip(), re.I)
-                and not label and "," in old and not old.endswith(".")):
-            additions = pending
-        else:
-            continue
-        text = edits.get(key, old)
-        for term in additions:
-            candidate = text.rstrip(", ") + ", " + term
-            if len(candidate) <= max(200, len(old)*2) and not unsupported(candidate, reference):
-                text = edits[key] = candidate
-                pending = [t for t in pending if not contains(text, t)]
-
-
-def optimize(data, fields, context, result):
-    """Check rendered edits, then ask once for gaps left after evidence filtering."""
-    source = data["resume"]
-    terms = context["terms"]
-    reference = clean_body(data.get("base", source)) + " " + " ".join(context["verified_facts"])
-    edits = {}
-    _, candidates = apply_edits(source, fields, result.get("edits") or {}, substantive=True)
-    for change in candidates:
-        old, new = change["before"], change["after"]
-        if unsupported(new, reference) or numbers(old) - numbers(new):
-            continue
-        if any(contains(old, t) and not contains(new, t) for t in terms):
-            continue
-        edits[str(change["line"])] = new
-    if candidates and not edits and any(numbers(c["after"]) - numbers(reference) for c in candidates):
-        raise HTTPException(422, "Draft blocked due to unverified numbers. Review your master and retry.")
-    fill_skills(source, fields, edits, context["priority_additions"], reference)
-    draft, changes = apply_edits(source, fields, edits)
-    visible = plain(draft)
-    gaps = [t for t in terms if not contains(visible, t) and t not in QUALIFICATIONS]
-    goals, missing = goal_sentences(result.get("objectives"), gaps)
-    if len(missing) > 10:
-        grouped, missing = grouped_goals(missing)
-        goals.extend(grouped)
-    if missing:
-        # The follow-up only needs the missing terms and role. No resume or contact details.
-        repair = dict(role=context["role"], missing_jd_keywords=missing)
-        try:
-            with groq_lock:
-                extra = completion("coverage", json.dumps(repair, ensure_ascii=False))
-            more, missing = goal_sentences(extra.get("objectives"), missing)
-            goals.extend(more)
-        except HTTPException:
-            if not changes and not goals and not any(t in SKILLS for t in missing):
-                raise
-    # A model may use a derivative (e.g. "customers") instead of the requested word.
-    if missing:
-        grouped, missing = grouped_goals(missing, residual=True)
-        goals.extend(grouped)
-    # Only recognizable topics make sense as standalone learning targets.
-    skills = [t for t in missing if t in SKILLS or t.isupper()]
-    if skills:
-        topics = ", ".join(skills[:-1]) + " and " + skills[-1] if len(skills) > 1 else skills[0]
-        goals.append("Explore " + topics + " in future projects.")
-    tex = add_objectives(draft, goals, changes)
-    check(len(tex) <= 120000 and r"\begin{document}" in tex and r"\end{document}" in tex,
-          "The optimized resume exceeds the document limits.", 422)
-    stats = analyze(data, tex, result)
-    remaining = stats["after"]["missing"]
-    added = len(context["missing_jd_keywords"]) - len(remaining)
-    message = f"Added {added} of {len(context['missing_jd_keywords'])} missing exact keywords."
-    if goals:
-        message += " Check that the career objectives reflect your plans."
-    if remaining:
-        message += " Still missing after review — " + ", ".join(remaining) + "."
-    if not changes:
-        return {"message":message + " No wording changes passed review.", "analysis":stats}
-    return {"message":message, "tex":tex, "changes":changes, "analysis":stats}
-
-
 def suggest(data, action, doc, request, facts, *, correction=""):
     master = data.get("base", data["resume"])
     if not KEY and action in ("letter", "optimize", "analyze"):
@@ -674,8 +485,6 @@ def suggest(data, action, doc, request, facts, *, correction=""):
                 "message": "Local keyword matching only. Add a Groq key for rewriting and semantic review."}
     if doc == "letter" and action == "rewrite":
         action = "rewrite_letter"
-    if action == "rewrite" and re.fullmatch(r"\s*add all (?:the )?(?:missing |relevant )?(?:JD |ATS )?keywords[.! ]*", request, re.I):
-        action = "optimize"
     fields = slots(data["resume"]) if action in ("rewrite", "optimize") else {}
     with groq_lock:
         for small in (False, True):
@@ -689,14 +498,15 @@ def suggest(data, action, doc, request, facts, *, correction=""):
                 if exc.status_code != 413 or small or action == "fix":
                     raise
     message = str(result.get("message", ""))[:5000]
-    if action == "optimize":
-        return optimize(data, fields, context, result)
     if action == "ask":
         check(message, "Groq returned no answer. Try a more specific request.", 502)
         return {"message": message}
     changes = []
     if fields:
-        tex, changes = apply_edits(data["resume"], fields, result.get("edits"))
+        tex, changes = apply_edits(data["resume"], fields, result.get("edits"), substantive=action=="optimize")
+        if action == "optimize" and not correction and len(fields) >= 3 and len(changes) < 3:
+            return suggest(data, action, doc, request, facts, correction=
+                           "Rewrite the summary and strongest project bullets using specific outcomes and supported JD phrases. Avoid cosmetic edits.")
         check(changes, "No valid wording changes were suggested. Try requesting a specific bullet edit.", 422)
     elif action in ("letter", "rewrite_letter"):
         tex = build_letter(data, master, result.get("paragraphs"))
